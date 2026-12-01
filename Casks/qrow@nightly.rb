@@ -1,6 +1,6 @@
 cask "qrow@nightly" do
-  version "0.6.0-nightly.20261130.69"
-  sha256 "7dc7fc67fcd5e42ab714ab3abd4eefa834e3ab5c1926602d47f552a66a6b763e"
+  version "0.6.0-nightly.20261201.70"
+  sha256 "77dd7217a1516acf02fc14749a222cd4e0971d9d08fc22dbe332112aad881aa8"
 
   url "https://github.com/vsevolodbazhan/qrow/releases/download/v#{version}/Qrow-#{version}.dmg"
   name "Qrow"
