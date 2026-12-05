@@ -1,6 +1,6 @@
 cask "qrow" do
-  version "0.5.1"
-  sha256 "9d6af6ec0b56ac94a5c137732168236ee4b4ba9ec6091a767d4d9cd924575f25"
+  version "0.6.0"
+  sha256 "5212a951b0f7572c44530b1d3840624d7067164773f9b619b587d3653dc8870c"
 
   url "https://github.com/vsevolodbazhan/qrow/releases/download/v#{version}/Qrow-#{version}.dmg"
   name "Qrow"
