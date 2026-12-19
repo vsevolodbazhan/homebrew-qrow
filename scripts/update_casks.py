@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -17,6 +16,10 @@ from typing import Any
 REPOSITORY = "vsevolodbazhan/qrow"
 API_URL = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=100"
 RELEASE_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z._+-]*")
+CHECKSUM = re.compile(r"[0-9a-f]{64}")
+CASK_VERSION = re.compile(r'^  version "([^"]+)"$', re.MULTILINE)
+CASK_SHA256 = re.compile(r'^  sha256 "([0-9a-f]{64})"$', re.MULTILINE)
+CHECKSUMS_ASSET = "SHA256SUMS"
 ROOT = Path(__file__).resolve().parents[1]
 CASKS = ROOT / "Casks"
 
@@ -40,16 +43,47 @@ def request_json(url: str) -> Any:
         raise RuntimeError(f"GitHub API request failed with {error.code}: {detail}") from error
 
 
-def sha256(url: str) -> str:
+def download_text(url: str) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": "qrow-homebrew-tap"})
-    digest = hashlib.sha256()
     try:
         with urllib.request.urlopen(request) as response:
-            while chunk := response.read(1024 * 1024):
-                digest.update(chunk)
+            return response.read().decode("utf-8")
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"Could not download release asset: {url} ({error.code})") from error
-    return digest.hexdigest()
+
+
+def checksum_from(checksums: str, name: str) -> str:
+    """Return the checksum of one file from a sha256sum listing."""
+    matches = []
+    for line in checksums.splitlines():
+        parts = line.split(maxsplit=1)
+        if len(parts) != 2:
+            continue
+        digest, file_name = parts
+        file_name = file_name.lstrip("*")
+        if file_name.startswith("./"):
+            file_name = file_name[2:]
+        if file_name == name:
+            matches.append(digest.lower())
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected one {name} entry in {CHECKSUMS_ASSET}, found {len(matches)}")
+    if CHECKSUM.fullmatch(matches[0]) is None:
+        raise RuntimeError(f"{CHECKSUMS_ASSET} has an invalid checksum for {name}: {matches[0]!r}")
+    return matches[0]
+
+
+def recorded_digest(path: Path, version: str) -> str | None:
+    """Return the cask's checksum if the cask already records this version."""
+    if not path.exists():
+        return None
+    content = path.read_text()
+    recorded_version = CASK_VERSION.search(content)
+    recorded_sha256 = CASK_SHA256.search(content)
+    if recorded_version is None or recorded_sha256 is None:
+        return None
+    if recorded_version.group(1) != version:
+        return None
+    return recorded_sha256.group(1)
 
 
 def version_for(release: dict[str, Any]) -> str:
@@ -71,19 +105,30 @@ def latest_release(releases: list[dict[str, Any]], *, prerelease: bool) -> dict[
     return max(candidates, key=lambda release: release.get("published_at", ""), default=None)
 
 
-def asset_for(release: dict[str, Any], version: str) -> str:
-    expected_name = f"Qrow-{version}.dmg"
+def asset_url(release: dict[str, Any], name: str) -> str:
     matches = [
         asset
         for asset in release.get("assets", [])
-        if asset.get("name") == expected_name
+        if asset.get("name") == name
     ]
     if len(matches) != 1:
         raise RuntimeError(
-            f"Expected one {expected_name} asset in {release.get('tag_name')}, "
+            f"Expected one {name} asset in {release.get('tag_name')}, "
             f"found {len(matches)}"
         )
     return matches[0]["browser_download_url"]
+
+
+def release_digest(release: dict[str, Any], version: str) -> str:
+    """Read the DMG checksum from the release checksums file.
+
+    Do not download the DMG itself: its download count would then count
+    this job instead of Homebrew installs.
+    """
+    dmg = f"Qrow-{version}.dmg"
+    asset_url(release, dmg)
+    checksums = download_text(asset_url(release, CHECKSUMS_ASSET))
+    return checksum_from(checksums, dmg)
 
 
 def cask(token: str, version: str, digest: str) -> str:
@@ -105,9 +150,8 @@ end
 
 def update_cask(token: str, release: dict[str, Any]) -> bool:
     version = version_for(release)
-    asset_url = asset_for(release, version)
-    digest = sha256(asset_url)
     path = CASKS / f"{token}.rb"
+    digest = recorded_digest(path, version) or release_digest(release, version)
     content = cask(token, version, digest)
     if path.exists() and path.read_text() == content:
         return False
